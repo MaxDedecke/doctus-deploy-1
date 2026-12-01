@@ -1,7 +1,7 @@
-# Codena Pilot – Begleitdateien (pilot-20261201)
+# Codena Pilot – Begleitdateien (pilot-20261201b)
 
-Alles, was die Deployment-Maschine neben den drei Images braucht. Images und Stand: Commit `1d53124`,
-Datenmodell 2.2.0, Migrationen bis `0052` (laufen beim ersten Start automatisch).
+Alles, was die Deployment-Maschine neben den drei Images braucht. Images und Stand: Commit `2c430ea`,
+Datenmodell 2.3.0, Migrationen bis `0052` (laufen beim ersten Start automatisch).
 
 Das Produkt hieß bis 25.11.2026 Doctus. **Bestehende Installation? Läuft dort schon Codena, nur den Abschnitt
 „Update einer Codena-Installation“ ausführen; läuft noch Doctus, nur „Umstieg von Doctus“** – nie den Ablauf für eine
@@ -25,25 +25,30 @@ erhalten; die Datenbank braucht für diesen Stand keine neue Migration. Ausfallz
 
 ```sh
 cd ~/doctus                                          # Installationsordner mit .env und data/
-cp .env /sicherer/ort/codena.env.vor-pilot-20261201
+cp .env /sicherer/ort/codena.env.vor-pilot-20261201b
 git pull
 
 docker login ghcr.io -u maxdedecke                  # Passwort: Lese-Token
 ./pull-images.sh
 docker logout ghcr.io
 
-sed -i 's/^CODENA_VERSION=.*/CODENA_VERSION=pilot-20261201/' .env
+sed -i 's/^CODENA_VERSION=.*/CODENA_VERSION=pilot-20261201b/' .env
 docker compose up -d --no-build
-curl -sS --noproxy '*' http://localhost:8000/version   # git_sha beginnt mit 1d53124
+curl -sS --noproxy '*' http://localhost:8000/version   # git_sha beginnt mit 2c430ea
 ```
 
 Neu in diesem Stand, mit Folgen für den Betrieb:
 
-- **Statusfilter für Jira- und GitLab-Issues im Chat** (+ > Wissensquelle > Status offen/geschlossen). Für Jira greift
-  er erst, wenn die Quelle einmal unter Wissensquellen mit „Neu indizieren“ eingelesen wurde; GitLab-Issues brauchen das
-  nicht. Während des Laufs findet der Chat in dieser Quelle nichts. Bei einer Jira-Quelle mit allen Projekten („ALL“)
-  holt der Lauf nur Issues der letzten 30 Tage, mit festen Projekten alle. Bestätigte Links zu Abschnitten der Quelle
-  gehen im Link-Manager zurück auf „offen“.
+- **Filter je Wissensquelle im Chat** (+ > Wissensquelle wählen > „Filter für …“), frei kombinierbar:
+  Jira: Status, Bearbeiter, Priorität, Vorgangstyp, Label, Komponente. GitLab Issues: Status, Bearbeiter, Label,
+  Meilenstein. Confluence: Bereich, Unterhalb von (Seitenbaum), Label, Zuletzt bearbeitet von. Die Werte (etwa die
+  Bearbeiter) kommen aus dem Index der Quelle, häufigste zuerst, und sind durchsuchbar.
+- **Danach jede Jira- und Confluence-Quelle einmal „Neu indizieren“** (Wissensquellen, nur Admin), sonst fehlen die
+  neuen Merkmale; die Menüs zeigen dann „Keine Werte im Index“. Ohne Reindex gehen schon: Confluence Bereich und
+  Seitenbaum, GitLab Status und Label. Für GitLab-Bearbeiter und -Meilenstein auch dort einmal neu indizieren.
+  Während des Laufs findet der Chat in der Quelle nichts. Bei einer Jira-Quelle mit allen Projekten („ALL“) holt der
+  Lauf nur Issues der letzten 30 Tage, mit festen Projekten alle. Bestätigte Links zu Abschnitten der Quelle gehen im
+  Link-Manager zurück auf „offen“.
 - „Neu indizieren“ funktioniert jetzt auch für Jira, Confluence, GitLab Issues und Ordnerquellen; im alten Stand ließ
   der Knopf diese Quellen leer zurück – dort also erst nach diesem Update benutzen.
 - Word-.doc-Dateien (Word 6/95, als .doc gespeichertes Word 2007+, Textfelder, HTML-Exporte) werden jetzt gelesen:

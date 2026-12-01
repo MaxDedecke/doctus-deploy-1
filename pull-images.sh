@@ -3,7 +3,7 @@
 # docker-compose.yml erwartet. Vorher: docker login ghcr.io -u maxdedecke (Passwort: Lese-Token).
 set -eu
 OWNER=${OWNER:-maxdedecke}
-V=${CODENA_VERSION:-pilot-20261201}
+V=${CODENA_VERSION:-pilot-20261201b}
 for i in backend-api parser-worker frontend; do
   docker pull "ghcr.io/$OWNER/codena-$i:$V"
   docker tag "ghcr.io/$OWNER/codena-$i:$V" "codena-$i:$V"
