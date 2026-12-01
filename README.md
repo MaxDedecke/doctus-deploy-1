@@ -1,10 +1,11 @@
-# Codena Pilot – Begleitdateien (pilot-20261126)
+# Codena Pilot – Begleitdateien (pilot-20261201)
 
-Alles, was die Deployment-Maschine neben den drei Images braucht. Images und Stand: Commit `f8a9401`,
-Datenmodell 2.1.0, Migrationen bis `0052` (laufen beim ersten Start automatisch).
+Alles, was die Deployment-Maschine neben den drei Images braucht. Images und Stand: Commit `1d53124`,
+Datenmodell 2.2.0, Migrationen bis `0052` (laufen beim ersten Start automatisch).
 
-Das Produkt hieß bis 25.11.2026 Doctus. **Bestehende Installation? Dann nur den Abschnitt „Umstieg von Doctus“ ausführen**,
-nicht den Ablauf für eine Neuinstallation.
+Das Produkt hieß bis 25.11.2026 Doctus. **Bestehende Installation? Läuft dort schon Codena, nur den Abschnitt
+„Update einer Codena-Installation“ ausführen; läuft noch Doctus, nur „Umstieg von Doctus“** – nie den Ablauf für eine
+Neuinstallation.
 
 | Datei | Zweck |
 |---|---|
@@ -16,6 +17,39 @@ nicht den Ablauf für eine Neuinstallation.
 | `setup-env.sh` | `.env` einmalig für den Pilot erzeugen (GPU, `qwen3-coder:30b`, 64k, 3 parallel) |
 | `generate_diagnostics.py` | Diagnosepaket bei Problemen |
 | `test-remote-inference.sh`, `check_remote_inference.py` | Nur für einen getrennten Modellserver |
+
+## Update einer Codena-Installation
+
+Für eine Installation, auf der `migrate-to-codena.sh` schon gelaufen ist. Daten, `.env` und Einstellungen bleiben
+erhalten; die Datenbank braucht für diesen Stand keine neue Migration. Ausfallzeit: etwa eine Minute.
+
+```sh
+cd ~/doctus                                          # Installationsordner mit .env und data/
+cp .env /sicherer/ort/codena.env.vor-pilot-20261201
+git pull
+
+docker login ghcr.io -u maxdedecke                  # Passwort: Lese-Token
+./pull-images.sh
+docker logout ghcr.io
+
+sed -i 's/^CODENA_VERSION=.*/CODENA_VERSION=pilot-20261201/' .env
+docker compose up -d --no-build
+curl -sS --noproxy '*' http://localhost:8000/version   # git_sha beginnt mit 1d53124
+```
+
+Neu in diesem Stand, mit Folgen für den Betrieb:
+
+- **Statusfilter für Jira- und GitLab-Issues im Chat** (+ > Wissensquelle > Status offen/geschlossen). Für Jira greift
+  er erst, wenn die Quelle einmal unter Wissensquellen mit „Neu indizieren“ eingelesen wurde; GitLab-Issues brauchen das
+  nicht. Während des Laufs findet der Chat in dieser Quelle nichts. Bei einer Jira-Quelle mit allen Projekten („ALL“)
+  holt der Lauf nur Issues der letzten 30 Tage, mit festen Projekten alle. Bestätigte Links zu Abschnitten der Quelle
+  gehen im Link-Manager zurück auf „offen“.
+- „Neu indizieren“ funktioniert jetzt auch für Jira, Confluence, GitLab Issues und Ordnerquellen; im alten Stand ließ
+  der Knopf diese Quellen leer zurück – dort also erst nach diesem Update benutzen.
+- Word-.doc-Dateien (Word 6/95, als .doc gespeichertes Word 2007+, Textfelder, HTML-Exporte) werden jetzt gelesen:
+  Ordnerquellen mit solchen Dateien einmal neu synchronisieren.
+
+Zurück: `CODENA_VERSION=pilot-20261126` in `.env` und `docker compose up -d --no-build` (das alte Image bleibt lokal).
 
 ## Umstieg von Doctus (bestehende Installation, einmalig)
 
