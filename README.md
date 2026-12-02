@@ -1,7 +1,7 @@
-# Codena Pilot – Begleitdateien (pilot-20261201b)
+# Codena Pilot – Begleitdateien (pilot-20261202)
 
-Alles, was die Deployment-Maschine neben den drei Images braucht. Images und Stand: Commit `2c430ea`,
-Datenmodell 2.3.0, Migrationen bis `0052` (laufen beim ersten Start automatisch).
+Alles, was die Deployment-Maschine neben den drei Images braucht. Images und Stand: Commit `bbeb4af`,
+Datenmodell 2.4.0, Migrationen bis `0052` (laufen beim ersten Start automatisch).
 
 Das Produkt hieß bis 25.11.2026 Doctus. **Bestehende Installation? Läuft dort schon Codena, nur den Abschnitt
 „Update einer Codena-Installation“ ausführen; läuft noch Doctus, nur „Umstieg von Doctus“** – nie den Ablauf für eine
@@ -25,24 +25,29 @@ erhalten; die Datenbank braucht für diesen Stand keine neue Migration. Ausfallz
 
 ```sh
 cd ~/doctus                                          # Installationsordner mit .env und data/
-cp .env /sicherer/ort/codena.env.vor-pilot-20261201b
+cp .env /sicherer/ort/codena.env.vor-pilot-20261202
 git pull
 
 docker login ghcr.io -u maxdedecke                  # Passwort: Lese-Token
 ./pull-images.sh
 docker logout ghcr.io
 
-sed -i 's/^CODENA_VERSION=.*/CODENA_VERSION=pilot-20261201b/' .env
+sed -i 's/^CODENA_VERSION=.*/CODENA_VERSION=pilot-20261202/' .env
 docker compose up -d --no-build
-curl -sS --noproxy '*' http://localhost:8000/version   # git_sha beginnt mit 2c430ea
+curl -sS --noproxy '*' http://localhost:8000/version   # git_sha beginnt mit bbeb4af
+docker exec -e OLLAMA_HOST=127.0.0.1:11434 codena-ollama ollama ps   # nach erster Anfrage: PROCESSOR „100% GPU“
 ```
 
 Neu in diesem Stand, mit Folgen für den Betrieb:
 
-- **Filter je Wissensquelle im Chat** (+ > Wissensquelle wählen > „Filter für …“), frei kombinierbar:
-  Jira: Status, Bearbeiter, Priorität, Vorgangstyp, Label, Komponente. GitLab Issues: Status, Bearbeiter, Label,
-  Meilenstein. Confluence: Bereich, Unterhalb von (Seitenbaum), Label, Zuletzt bearbeitet von. Die Werte (etwa die
-  Bearbeiter) kommen aus dem Index der Quelle, häufigste zuerst, und sind durchsuchbar.
+- **Filter je Wissensquelle im Chat:** Sobald über **+** eine Wissensquelle angeheftet ist, erscheint daneben ein
+  Filter-Symbol. Jira: Status, Bearbeiter, Priorität, Vorgangstyp, Label, Komponente. GitLab Issues: Status,
+  Bearbeiter, Label, Meilenstein. Confluence: Bereich, Unterhalb von (Seitenbaum), Label, Zuletzt bearbeitet von.
+  Je Filter sind mehrere Werte wählbar (gelten mit „oder“), verschiedene Filter gelten zusammen („und“). Die Werte
+  kommen aus dem Index der Quelle, häufigste zuerst, und sind durchsuchbar. „Offen“ heißt: nicht erledigt, also auch
+  „In Progress“ oder „Reopened“.
+- **Vor dem Neu-Indizieren prüfen, dass Ollama auf der GPU rechnet** (Befehl oben; steht dort „CPU“, hilft
+  `docker restart codena-ollama`), sonst dauert das Einlesen ein Vielfaches.
 - **Danach jede Jira- und Confluence-Quelle einmal „Neu indizieren“** (Wissensquellen, nur Admin), sonst fehlen die
   neuen Merkmale; die Menüs zeigen dann „Keine Werte im Index“. Ohne Reindex gehen schon: Confluence Bereich und
   Seitenbaum, GitLab Status und Label. Für GitLab-Bearbeiter und -Meilenstein auch dort einmal neu indizieren.
