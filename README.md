@@ -1,7 +1,7 @@
-# Codena Pilot – Begleitdateien (pilot-20261202)
+# Codena Pilot – Begleitdateien (pilot-20261205)
 
-Alles, was die Deployment-Maschine neben den drei Images braucht. Images und Stand: Commit `bbeb4af`,
-Datenmodell 2.4.0, Migrationen bis `0052` (laufen beim ersten Start automatisch).
+Alles, was die Deployment-Maschine neben den drei Images braucht. Images und Stand: Commit `55362ef`,
+Datenmodell 2.12.0, Migrationen bis `0059` (laufen beim ersten Start automatisch).
 
 Das Produkt hieß bis 25.11.2026 Doctus. **Bestehende Installation? Läuft dort schon Codena, nur den Abschnitt
 „Update einer Codena-Installation“ ausführen; läuft noch Doctus, nur „Umstieg von Doctus“** – nie den Ablauf für eine
@@ -21,45 +21,66 @@ Neuinstallation.
 ## Update einer Codena-Installation
 
 Für eine Installation, auf der `migrate-to-codena.sh` schon gelaufen ist. Daten, `.env` und Einstellungen bleiben
-erhalten; die Datenbank braucht für diesen Stand keine neue Migration. Ausfallzeit: etwa eine Minute.
+erhalten. **Dieser Stand ändert die Datenbank** (Migrationen `0053`–`0059`, laufen beim Start automatisch), deshalb
+vorher ein Datenbank-Backup. Ausfallzeit: wenige Minuten.
+
+**Lizenz:** Ab diesem Stand braucht Codena eine Lizenzdatei. Die Datei `codena-lizenz-fujitsu-bis-20270131.lic` liegt
+nicht in diesem Repository, sie kommt getrennt. Ohne sie zeigt Codena nach dem Update eine Sperrseite; Daten und
+Einstellungen sind dabei unverändert da.
 
 ```sh
 cd ~/doctus                                          # Installationsordner mit .env und data/
-cp .env /sicherer/ort/codena.env.vor-pilot-20261202
+cp .env /sicherer/ort/codena.env.vor-pilot-20261205
+docker exec codena-db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > ~/codena-db-vor-pilot-20261205.sql.gz
+ls -lh ~/codena-db-vor-pilot-20261205.sql.gz        # darf nicht wenige Bytes groß sein
 git pull
 
 docker login ghcr.io -u maxdedecke                  # Passwort: Lese-Token
 ./pull-images.sh
 docker logout ghcr.io
 
-sed -i 's/^CODENA_VERSION=.*/CODENA_VERSION=pilot-20261202/' .env
+sed -i 's/^CODENA_VERSION=.*/CODENA_VERSION=pilot-20261205/' .env
 docker compose up -d --no-build
-curl -sS --noproxy '*' http://localhost:8000/version   # git_sha beginnt mit bbeb4af
-docker exec -e OLLAMA_HOST=127.0.0.1:11434 codena-ollama ollama ps   # nach erster Anfrage: PROCESSOR „100% GPU“
+docker exec codena-db sh -c 'psql -tA -U "$POSTGRES_USER" "$POSTGRES_DB" -c "select version_num from alembic_version"'   # 0059_license_state
+curl -sS --noproxy '*' http://localhost:8000/version   # git_sha beginnt mit 55362ef
+date -u                                              # Systemuhr muss stimmen (siehe unten)
 ```
+
+Danach im Browser als Admin anmelden. Die Sperrseite bietet **Lizenzdatei hochladen**: die `.lic`-Datei wählen, die
+Seite lädt neu und Codena ist wieder normal benutzbar. Kontrolle:
+
+```sh
+curl -sS --noproxy '*' http://localhost:8000/license/status   # "state":"valid", "valid_until":"2027-01-31"
+```
+
+Die Lizenz steht danach im Konfigurationsdialog unter **Lizenz** (nur Admin).
 
 Neu in diesem Stand, mit Folgen für den Betrieb:
 
-- **Filter je Wissensquelle im Chat:** Sobald über **+** eine Wissensquelle angeheftet ist, erscheint daneben ein
-  Filter-Symbol. Jira: Status, Bearbeiter, Priorität, Vorgangstyp, Label, Komponente. GitLab Issues: Status,
-  Bearbeiter, Label, Meilenstein. Confluence: Bereich, Unterhalb von (Seitenbaum), Label, Zuletzt bearbeitet von.
-  Je Filter sind mehrere Werte wählbar (gelten mit „oder“), verschiedene Filter gelten zusammen („und“). Die Werte
-  kommen aus dem Index der Quelle, häufigste zuerst, und sind durchsuchbar. „Offen“ heißt: nicht erledigt, also auch
-  „In Progress“ oder „Reopened“.
-- **Vor dem Neu-Indizieren prüfen, dass Ollama auf der GPU rechnet** (Befehl oben; steht dort „CPU“, hilft
-  `docker restart codena-ollama`), sonst dauert das Einlesen ein Vielfaches.
-- **Danach jede Jira- und Confluence-Quelle einmal „Neu indizieren“** (Wissensquellen, nur Admin), sonst fehlen die
-  neuen Merkmale; die Menüs zeigen dann „Keine Werte im Index“. Ohne Reindex gehen schon: Confluence Bereich und
-  Seitenbaum, GitLab Status und Label. Für GitLab-Bearbeiter und -Meilenstein auch dort einmal neu indizieren.
-  Während des Laufs findet der Chat in der Quelle nichts. Bei einer Jira-Quelle mit allen Projekten („ALL“) holt der
-  Lauf nur Issues der letzten 30 Tage, mit festen Projekten alle. Bestätigte Links zu Abschnitten der Quelle gehen im
-  Link-Manager zurück auf „offen“.
-- „Neu indizieren“ funktioniert jetzt auch für Jira, Confluence, GitLab Issues und Ordnerquellen; im alten Stand ließ
-  der Knopf diese Quellen leer zurück – dort also erst nach diesem Update benutzen.
-- Word-.doc-Dateien (Word 6/95, als .doc gespeichertes Word 2007+, Textfelder, HTML-Exporte) werden jetzt gelesen:
-  Ordnerquellen mit solchen Dateien einmal neu synchronisieren.
+- **Lizenz bis 31.01.2027.** Ab 18.01. erscheint unten ein Hinweis auf das Enddatum, ab 01.02. eine rote Nachfrist
+  von 14 Tagen bei vollem Funktionsumfang. Ab 15.02.2027 ist Codena gesperrt: Anmeldung, Lizenz-Upload und Löschen
+  bleiben möglich, alles andere (Web, Chat, MCP, CI-Schnittstelle, Importe und Syncs) nicht. Daten werden nie
+  gelöscht; eine neue Lizenzdatei hebt die Sperre sofort auf.
+- **Systemuhr:** Codena sperrt auch, wenn die Uhr mehr als 24 h hinter einem schon erreichten Zeitpunkt liegt
+  (letzte Anmeldung, letzter Sync). `date -u` muss die richtige Zeit zeigen; sonst erst NTP/Zeitzone korrigieren.
+- **Topics als Klassifizierung:** Topics sind hierarchisch und dienen zugleich als Dokumenttyp. Im Chat lassen sie
+  sich als Filter und als Paket anheften; Abfragen lassen sich speichern.
+- **Webansicht:** springt zur zitierten Stelle, hat eine Suchleiste mit Trefferzahl und zeigt bestätigte
+  Verknüpfungen zwischen Dokumenten.
+- **Link-Manager** folgt der Auswahl im Panel und filtert auf deren Verknüpfungen.
+- **Chat-Filter „Nicht zugewiesen“** für Bearbeiter; „Neu indizieren“ fragt je Quelltyp nach, was neu gelesen wird.
 
-Zurück: `CODENA_VERSION=pilot-20261126` in `.env` und `docker compose up -d --no-build` (das alte Image bleibt lokal).
+**Zurück** geht nur mit dem Datenbank-Backup, weil das alte Backend die neuen Migrationen nicht kennt und nicht
+startet:
+
+```sh
+docker compose down
+sed -i 's/^CODENA_VERSION=.*/CODENA_VERSION=pilot-20261202/' .env
+docker compose up -d db && sleep 5
+docker exec codena-db sh -c 'dropdb -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+gunzip -c ~/codena-db-vor-pilot-20261205.sql.gz | docker exec -i codena-db sh -c 'psql -q -U "$POSTGRES_USER" "$POSTGRES_DB"'
+docker compose up -d --no-build
+```
 
 ## Umstieg von Doctus (bestehende Installation, einmalig)
 
@@ -123,6 +144,9 @@ docker compose logs backend-api | grep -A3 "Erster Start" # Admin-Passwort, wird
 docker compose ps
 curl -sS --noproxy '*' http://localhost:8000/health; curl -sS --noproxy '*' http://localhost:8000/version
 ```
+
+Danach als Admin anmelden und auf der Sperrseite die Lizenzdatei (`.lic`) hochladen; ohne sie bleibt Codena
+gesperrt (siehe „Update einer Codena-Installation“).
 
 `-e OLLAMA_HOST=127.0.0.1:11434` ist hinter einem Firmenproxy nötig: Das Ollama-Image setzt `OLLAMA_HOST=0.0.0.0`,
 und diese Adresse nimmt Go nicht vom Proxy aus – ohne den Zusatz geht die CLI über den Proxy und meldet nur

@@ -10,7 +10,7 @@
 # Einmal neu anmelden müssen sich alle Nutzer (die Sitzungen werden neu signiert).
 set -eu
 
-NEW=${CODENA_VERSION:-pilot-20261202}
+NEW=${CODENA_VERSION:-pilot-20261205}
 say() { printf '==> %s\n' "$*"; }
 fail() { printf 'Abbruch: %s\n' "$*" >&2; exit 1; }
 
