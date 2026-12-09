@@ -212,9 +212,10 @@ zusammen, wenn es den Ordner mit beiden Teilen bekommt. Ein Zusammenführen vora
 
    ```sh
    cd ~/qwen4-import
+   IMG=$(docker inspect codena-ollama --format '{{.Image}}')   # genau das laufende Ollama, kein erneuter Pull
    docker run --rm --network container:codena-ollama -e OLLAMA_HOST=127.0.0.1:11434 \
      -v "$PWD/UD-Q3_K_XL:/import:ro" -v "$PWD/Modelfile:/Modelfile:ro" \
-     ollama/ollama:0.40.21 create qwen4:35b-a3b-q3 -f /Modelfile                   # endet mit "success"
+     "$IMG" create qwen4:35b-a3b-q3 -f /Modelfile                   # endet mit "success"
    docker exec -e OLLAMA_HOST=127.0.0.1:11434 codena-ollama ollama show qwen4:35b-a3b-q3   # Capabilities: tools, thinking
    ```
 
@@ -235,9 +236,10 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD/UD-Q3_K_XL:/in:ro" -v "$PWD/merg
   --entrypoint /app/llama-gguf-split ghcr.io/ggml-org/llama.cpp:full \
   --merge /in/Qwen4-35B-A3B-UD-Q3_K_XL-00001-of-00002.gguf /out/Qwen4-35B-A3B-UD-Q3_K_XL.gguf
 sed 's#^FROM .*#FROM /import/Qwen4-35B-A3B-UD-Q3_K_XL.gguf#' Modelfile > Modelfile.merged
+IMG=$(docker inspect codena-ollama --format '{{.Image}}')
 docker run --rm --network container:codena-ollama -e OLLAMA_HOST=127.0.0.1:11434 \
   -v "$PWD/merged:/import:ro" -v "$PWD/Modelfile.merged:/Modelfile:ro" \
-  ollama/ollama:0.40.21 create qwen4:35b-a3b-q3 -f /Modelfile
+  "$IMG" create qwen4:35b-a3b-q3 -f /Modelfile
 ```
 
 ### 4. In Codena einrichten und prüfen
