@@ -82,6 +82,207 @@ gunzip -c ~/codena-db-vor-pilot-20261205.sql.gz | docker exec -i codena-db sh -c
 docker compose up -d --no-build
 ```
 
+## Ollama 0.40.21 und Qwen4 ausprobieren
+
+Dieser Stand hebt nur den Ollama-Dienst von 0.30.7 auf **0.40.21** (erst ab dieser Version läuft Qwen4) und setzt
+`OLLAMA_NO_CLOUD=1`. Codena-Images, Datenbank, `.env` und Lizenz bleiben unverändert, ein Backup ist nicht nötig.
+Ausfallzeit: Chat und Einbettungen etwa eine Minute (Neustart von Ollama, erstes Laden der Modelle).
+
+Vorab lokal geprüft (09.12.2026):
+- Codenas Fähigkeitsprüfung (Werkzeuge, Argumente, Ergebnisnutzung, Streaming, Denken) ergibt mit 0.30.7 und
+  0.40.21 dasselbe Ergebnis.
+- bge-m3 liefert dieselben Vektoren, neu einbetten ist nicht nötig.
+- Vorhandene Modelle bleiben erhalten, und der Rückweg auf 0.30.7 funktioniert.
+
+### 1. Ollama aktualisieren
+
+```sh
+cd ~/doctus
+grep -n "image:" docker-compose.proxy.yml           # darf beim Dienst ollama KEIN eigenes image: haben (sonst entfernen)
+git pull
+docker compose config ollama | grep -E "image:|OLLAMA_NO_CLOUD"
+#   image: ollama/ollama:0.40.21@sha256:8079c3b9ed3c…
+#   OLLAMA_NO_CLOUD: "1"
+docker compose pull ollama
+docker compose up -d --no-build ollama
+docker exec -e OLLAMA_HOST=127.0.0.1:11434 codena-ollama ollama --version   # ollama version is 0.40.21
+docker exec -e OLLAMA_HOST=127.0.0.1:11434 codena-ollama ollama list        # qwen3-coder:30b und bge-m3 weiter da
+```
+
+Danach in Codena eine Chatfrage mit dem bisherigen Profil stellen und mit `ollama ps` prüfen, dass `PROCESSOR`
+weiter „100% GPU“ zeigt (siehe „Prüfen“). Ollama legt unter `data/ollama/models` neu `manifests-v2/` und
+`metadata/` an. Das ist gewollt, der alte Index bleibt daneben unverändert.
+
+**`OLLAMA_NO_CLOUD=1`: Zu tun ist nichts.** Die Variable steht ab diesem Stand in `docker-compose.yml`.
+- **Warum:** Ab 0.40 fragt Ollama beim Start von sich aus ollama.com nach Modellempfehlungen und Cloud-Modellen. Hinter
+  dem Proxy führt das zu Warnungen im Log und zu Verbindungen nach außen in den Proxy-Protokollen. Mit der Variable
+  unterbleibt das, und Cloud-Modelle (`…:cloud`) sowie die Websuche sind abgeschaltet.
+- **Was sie nicht abschaltet:** Modelle ziehen funktioniert weiter, aus der Ollama-Bibliothek ebenso wie von `hf.co`
+  (beides geprüft).
+- **Wann sie zusätzlich gesetzt werden muss:** nur, wenn Ollama außerhalb dieser Compose-Datei läuft, etwa auf einem
+  zweiten Rechner oder per eigenem `docker run`. Dort `-e OLLAMA_NO_CLOUD=1` ergänzen. Steht sie zusätzlich in
+  `docker-compose.proxy.yml`, schadet das nicht.
+
+Kontrolle:
+
+```sh
+docker exec codena-ollama env | grep OLLAMA_NO_CLOUD             # OLLAMA_NO_CLOUD=1
+docker logs codena-ollama 2>&1 | grep -E "level=(WARN|ERROR)" | grep -c ollama.com   # 0
+```
+
+### 2. Variante wählen
+
+Die Karten haben zusammen 40 GB (24 + 16). Qwen3-Coder belegt bei 64k und drei Anfragen rund 31 GB, deshalb passt
+Qwen4 nur allein daneben. Ollama entlädt beim Wechsel das jeweils andere Modell, und jeder Wechsel kostet rund eine
+Minute Ladezeit. Am besten testen, wenn sonst niemand chattet.
+
+| Variante | Größe | Bemerkung |
+|---|---|---|
+| `UD-Q3_K_XL` (unsloth) | 30,9 GB | **empfohlen**, lässt Platz für bge-m3 und den Kontext |
+| `UD-Q4_K_M` (unsloth) | 35,2 GB | knapp, nur mit kleinem Kontext; danach `ollama ps` prüfen |
+| `qwen4:35b-a3b` (Ollama-Bibliothek) | 37,0 GB | einfachster Weg, aber die größte Variante (Q4_K_M plus Bildteil) |
+
+Den Speicherbedarf des Kontexts bei Qwen4 habe ich nicht gemessen. Er steht nach dem Start in `ollama ps` und
+`nvidia-smi`.
+
+### 3. Modell holen
+
+**Direkt mit `ollama pull hf.co/…` geht es bei diesem Repository nicht.** Alle Quantisierungen von
+`unsloth/Qwen4-35B-A3B-GGUF` liegen in zwei Teilen (`…-00001-of-00002.gguf`, `…-00002-of-00002.gguf`), und
+Hugging Face lehnt den Abruf über Ollama mit dieser Meldung ab:
+„This repository only contains sharded GGUF files. Ollama does not yet support pulling sharded GGUF via the registry“.
+Deshalb gibt es zwei Wege: Weg A (Ollama-Bibliothek) oder Weg B (beide Teile selbst laden).
+
+**Weg A: aus der Ollama-Bibliothek.** Das geht nur, wenn der Proxy `registry.ollama.ai` durchlässt.
+
+```sh
+docker exec -e OLLAMA_HOST=127.0.0.1:11434 codena-ollama ollama pull all-minilm:22m   # 45 MB: Probe, ob die Bibliothek erreichbar ist
+docker exec -e OLLAMA_HOST=127.0.0.1:11434 codena-ollama ollama rm all-minilm:22m
+docker exec -e OLLAMA_HOST=127.0.0.1:11434 codena-ollama ollama pull qwen4:35b-a3b    # 37 GB
+```
+
+Endet die Probe mit einem Fehler, ist die Bibliothek gesperrt: dann Weg B.
+
+**Weg B: beide Teile von Hugging Face laden und Ollama übergeben.** Ollama 0.40.21 setzt die Teile beim Import selbst
+zusammen, wenn es den Ordner mit beiden Teilen bekommt. Ein Zusammenführen vorab ist nicht nötig (lokal mit
+0.40.21 geprüft). Platzbedarf: rund 31 GB im Home-Verzeichnis für den Download und noch einmal rund 31 GB unter
+`data/ollama`. Den freien Platz vorher mit `df -h ~ ~/doctus/data` prüfen.
+
+1. Herunterladen. Bricht der Download ab, denselben Befehl erneut ausführen: `-C -` setzt fort. `curl` nimmt den
+   Proxy aus `https_proxy`; ist er in der Shell nicht gesetzt, vorher
+   `export https_proxy=<Wert aus docker-compose.proxy.yml>`.
+
+   ```sh
+   mkdir -p ~/qwen4-import/UD-Q3_K_XL && cd ~/qwen4-import/UD-Q3_K_XL
+   B=https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q3_K_XL
+   for n in 1 2; do curl -L --fail -C - -O "$B/Qwen4-35B-A3B-UD-Q3_K_XL-0000$n-of-00002.gguf"; done
+   ```
+
+2. Prüfsummen kontrollieren. Die Werte stammen von Hugging Face (Stand 09.12.2026). Die Datei `SHA256SUMS` bleibt
+   bewusst außerhalb des Teile-Ordners, damit darin nur die beiden `.gguf` liegen.
+
+   ```sh
+   cat > ~/qwen4-import/SHA256SUMS <<'EOF'
+   8f74f0d5a9dda914c5dc2046249002d529cdbb84155559514921779d68b61810  Qwen4-35B-A3B-UD-Q3_K_XL-00001-of-00002.gguf
+   419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4  Qwen4-35B-A3B-UD-Q3_K_XL-00002-of-00002.gguf
+   EOF
+   sha256sum -c ~/qwen4-import/SHA256SUMS            # beide Zeilen: OK
+   ```
+
+   Für `UD-Q4_K_M` überall `UD-Q3_K_XL` durch `UD-Q4_K_M` ersetzen. Die Prüfsumme von Teil 1 ist dann
+   `d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433`. Teil 2 ist bei beiden Varianten dieselbe Datei.
+
+3. Modelfile anlegen. `RENDERER`, `PARSER` und die Parameter entsprechen der offiziellen Bibliotheksversion
+   (`qwen4:35b-a3b`). Damit bekommt das Modell dasselbe Chat-, Denk- und Werkzeugformat.
+
+   ```sh
+   cat > ~/qwen4-import/Modelfile <<'EOF'
+   FROM /import
+   RENDERER qwen4
+   PARSER qwen4
+   PARAMETER temperature 1
+   PARAMETER top_k 20
+   PARAMETER top_p 0.95
+   PARAMETER min_p 0
+   EOF
+   ```
+
+4. Importieren. Ein Hilfscontainer übergibt beide Teile an das laufende Ollama. Das braucht kein sudo, und die
+   Dateien bleiben im Home-Verzeichnis. Dauer: einige Minuten.
+
+   ```sh
+   cd ~/qwen4-import
+   docker run --rm --network container:codena-ollama -e OLLAMA_HOST=127.0.0.1:11434 \
+     -v "$PWD/UD-Q3_K_XL:/import:ro" -v "$PWD/Modelfile:/Modelfile:ro" \
+     ollama/ollama:0.40.21 create qwen4:35b-a3b-q3 -f /Modelfile                   # endet mit "success"
+   docker exec -e OLLAMA_HOST=127.0.0.1:11434 codena-ollama ollama show qwen4:35b-a3b-q3   # Capabilities: tools, thinking
+   ```
+
+**Falls der Import scheitert:**
+
+| Meldung | Bedeutung und Abhilfe |
+|---|---|
+| `invalid split GGUF: … has 1 shards, expected 2` | Ein Teil fehlt oder ist unvollständig. Schritt 2 wiederholen und den fehlerhaften Teil neu laden. |
+| `no space left on device` | Platz unter `data/` freimachen. Ein halb importiertes Modell räumt `ollama rm` nicht auf, das übernimmt der nächste Ollama-Start. |
+| eine andere Meldung zum Ordner oder zu den Teilen | Teile vorher zu einer Datei zusammenführen, wie unten beschrieben. Das braucht noch einmal rund 31 GB. |
+
+Zusammenführen mit dem Werkzeug aus llama.cpp. Ebenfalls lokal geprüft: Das Modell aus der zusammengeführten Datei
+bestand dieselbe Fähigkeitsprüfung.
+
+```sh
+cd ~/qwen4-import && mkdir -p merged
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD/UD-Q3_K_XL:/in:ro" -v "$PWD/merged:/out" \
+  --entrypoint /app/llama-gguf-split ghcr.io/ggml-org/llama.cpp:full \
+  --merge /in/Qwen4-35B-A3B-UD-Q3_K_XL-00001-of-00002.gguf /out/Qwen4-35B-A3B-UD-Q3_K_XL.gguf
+sed 's#^FROM .*#FROM /import/Qwen4-35B-A3B-UD-Q3_K_XL.gguf#' Modelfile > Modelfile.merged
+docker run --rm --network container:codena-ollama -e OLLAMA_HOST=127.0.0.1:11434 \
+  -v "$PWD/merged:/import:ro" -v "$PWD/Modelfile.merged:/Modelfile:ro" \
+  ollama/ollama:0.40.21 create qwen4:35b-a3b-q3 -f /Modelfile
+```
+
+### 4. In Codena einrichten und prüfen
+
+1. Im Konfigurationsdialog unter **KI-Modellprofile & API-Einstellungen** mit **Profil hinzufügen** ein neues Profil
+   anlegen, etwa „Qwen4 35B (Test)“. Alle Angaben wie beim vorhandenen Profil „Qwen3-Coder 30B“ übernehmen
+   (API-Protokoll Ollama API, Host `http://ollama:11434`), aber mit zwei Änderungen:
+   - **Modellname:** `qwen4:35b-a3b-q3`; bei Weg A `qwen4:35b-a3b`.
+   - **LLM-Context-Länge:** `16384`. Ollama reserviert diesen Kontext für jede der drei parallelen Anfragen
+     (`OLLAMA_NUM_PARALLEL=3`). Mit 65536 passt Qwen4 nicht in den Grafikspeicher.
+2. Auf **Fähigkeiten prüfen** klicken. Werkzeuge, Argumente und Ergebnisnutzung sollten grün sein.
+3. Im Chat dieses Profil wählen, eine Frage stellen und danach prüfen:
+
+   ```sh
+   docker exec -e OLLAMA_HOST=127.0.0.1:11434 codena-ollama ollama ps   # PROCESSOR 100% GPU, CONTEXT 16384
+   nvidia-smi                                                           # Restspeicher je Karte
+   ```
+
+   - **Ein CPU-Anteil erscheint:** LLM-Context-Länge auf `8192` senken oder bei Q4 auf `UD-Q3_K_XL` wechseln.
+   - **Noch Luft frei:** Die Länge kann schrittweise steigen.
+4. Das Profil nicht zum Standard machen. Der Pilot bleibt auf Qwen3-Coder, bis der Vergleich entschieden ist.
+
+**Schlägt die Fähigkeitsprüfung bei den Werkzeugen fehl,** das Modell ohne `RENDERER` und `PARSER` neu anlegen.
+Ollama nimmt dann die Chat-Vorlage aus der GGUF-Datei:
+
+```sh
+docker exec -e OLLAMA_HOST=127.0.0.1:11434 codena-ollama ollama rm qwen4:35b-a3b-q3
+sed -i '/^RENDERER\|^PARSER/d' ~/qwen4-import/Modelfile    # danach Schritt 4 von Weg B wiederholen
+```
+
+### 5. Aufräumen und Rückweg
+
+- **Nach erfolgreichem Import:** `rm -rf ~/qwen4-import`. Die Dateien gehören dem eigenen Nutzer, das Modell liegt
+  dann in `data/ollama`.
+- **Qwen4 wieder entfernen:** Das Profil in Codena löschen und
+  `docker exec -e OLLAMA_HOST=127.0.0.1:11434 codena-ollama ollama rm qwen4:35b-a3b-q3` ausführen.
+- **Zurück auf Ollama 0.30.7:** Qwen4 ist danach nicht mehr nutzbar, die übrigen Modelle laufen weiter. Mit
+  `git checkout HEAD -- docker-compose.yml` und erneutem `up -d --no-build ollama` geht es wieder auf 0.40.21.
+
+  ```sh
+  cd ~/doctus
+  git checkout 1bb645e -- docker-compose.yml
+  docker compose up -d --no-build ollama
+  ```
+
 ## Umstieg von Doctus (bestehende Installation, einmalig)
 
 Datenbank, Modelle, Repositories, `.env`-Schlüssel und alle Einstellungen bleiben erhalten: KI- und Embedding-Profile,
