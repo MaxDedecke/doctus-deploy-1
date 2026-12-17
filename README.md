@@ -1,7 +1,7 @@
-# Codena Pilot – Begleitdateien (pilot-20261205)
+# Codena Pilot – Begleitdateien (pilot-20261217)
 
-Alles, was die Deployment-Maschine neben den drei Images braucht. Images und Stand: Commit `55362ef`,
-Datenmodell 2.12.0, Migrationen bis `0059` (laufen beim ersten Start automatisch).
+Alles, was die Deployment-Maschine neben den vier Images braucht. Images und Stand: Commit `c338c96`,
+Datenmodell 2.27.0, Migrationen bis `0067` (laufen beim ersten Start automatisch).
 
 Das Produkt hieß bis 25.11.2026 Doctus. **Bestehende Installation? Läuft dort schon Codena, nur den Abschnitt
 „Update einer Codena-Installation“ ausführen; läuft noch Doctus, nur „Umstieg von Doctus“** – nie den Ablauf für eine
@@ -12,7 +12,7 @@ Neuinstallation.
 | `docker-compose.yml`, `docker-compose.gpu.yml` | Dienste; die GPU-Datei gibt Ollama die Grafikkarten |
 | `.env.example` | Vorlage der Einstellungen (nie eine ausgefüllte `.env` einchecken) |
 | `config/features.json` | Funktionsschalter |
-| `pull-images.sh` | Images aus `ghcr.io` ziehen und lokal benennen |
+| `pull-images.sh` | Die vier Images (Backend, Parser, Frontend, Datenbank) aus `ghcr.io` ziehen und lokal benennen |
 | `migrate-to-codena.sh` | Einmaliger Umstieg einer bestehenden Doctus-Installation, ohne Daten oder Einstellungen zu verlieren |
 | `setup-env.sh` | `.env` einmalig für den Pilot erzeugen (GPU, `qwen3-coder:30b`, 64k, 3 parallel) |
 | `generate_diagnostics.py` | Diagnosepaket bei Problemen |
@@ -20,65 +20,68 @@ Neuinstallation.
 
 ## Update einer Codena-Installation
 
-Für eine Installation, auf der `migrate-to-codena.sh` schon gelaufen ist. Daten, `.env` und Einstellungen bleiben
-erhalten. **Dieser Stand ändert die Datenbank** (Migrationen `0053`–`0059`, laufen beim Start automatisch), deshalb
-vorher ein Datenbank-Backup. Ausfallzeit: wenige Minuten.
-
-**Lizenz:** Ab diesem Stand braucht Codena eine Lizenzdatei. Die Datei `codena-lizenz-fujitsu-bis-20270131.lic` liegt
-nicht in diesem Repository, sie kommt getrennt. Ohne sie zeigt Codena nach dem Update eine Sperrseite; Daten und
-Einstellungen sind dabei unverändert da.
+Für eine Installation, auf der `migrate-to-codena.sh` schon gelaufen ist (zuletzt `pilot-20261205`). Daten, `.env`,
+Lizenz und Einstellungen bleiben erhalten. **Dieser Stand ändert die Datenbank** (Migrationen `0060`–`0067`, laufen beim
+Start automatisch) und **tauscht das Datenbank-Image**: statt `pgvector/pgvector:0.8.6` läuft das eigene `codena-db`
+(pgvector 0.8.7, PostgreSQL 16 mit aktuellen Debian-Sicherheitskorrekturen) auf demselben Datenordner. Deshalb vorher
+ein Datenbank-Backup. Ausfallzeit: wenige Minuten.
 
 ```sh
 cd ~/doctus                                          # Installationsordner mit .env und data/
-cp .env /sicherer/ort/codena.env.vor-pilot-20261205
-docker exec codena-db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > ~/codena-db-vor-pilot-20261205.sql.gz
-ls -lh ~/codena-db-vor-pilot-20261205.sql.gz        # darf nicht wenige Bytes groß sein
+cp .env /sicherer/ort/codena.env.vor-pilot-20261217
+docker exec codena-db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > ~/codena-db-vor-pilot-20261217.sql.gz
+ls -lh ~/codena-db-vor-pilot-20261217.sql.gz        # darf nicht wenige Bytes groß sein
 git pull
 
 docker login ghcr.io -u maxdedecke                  # Passwort: Lese-Token
-./pull-images.sh
+./pull-images.sh                                     # jetzt vier Images, auch codena-db
 docker logout ghcr.io
+docker compose pull redis                            # Valkey mit neuem Digest (Docker Hub)
 
-sed -i 's/^CODENA_VERSION=.*/CODENA_VERSION=pilot-20261205/' .env
+sed -i 's/^CODENA_VERSION=.*/CODENA_VERSION=pilot-20261217/' .env
 docker compose up -d --no-build
-docker exec codena-db sh -c 'psql -tA -U "$POSTGRES_USER" "$POSTGRES_DB" -c "select version_num from alembic_version"'   # 0059_license_state
-curl -sS --noproxy '*' http://localhost:8000/version   # git_sha beginnt mit 55362ef
-date -u                                              # Systemuhr muss stimmen (siehe unten)
-```
-
-Danach im Browser als Admin anmelden. Die Sperrseite bietet **Lizenzdatei hochladen**: die `.lic`-Datei wählen, die
-Seite lädt neu und Codena ist wieder normal benutzbar. Kontrolle:
-
-```sh
+docker exec codena-db sh -c 'psql -tA -U "$POSTGRES_USER" "$POSTGRES_DB" -c "select version_num from alembic_version"'   # 0067_answer_themes
+docker exec codena-db sh -c 'psql -tA -U "$POSTGRES_USER" "$POSTGRES_DB" -c "select extversion from pg_extension where extname = '"'"'vector'"'"'"'      # 0.8.7
+curl -sS --noproxy '*' http://localhost:8000/version   # git_sha beginnt mit c338c96
 curl -sS --noproxy '*' http://localhost:8000/license/status   # "state":"valid", "valid_until":"2027-01-31"
 ```
 
-Die Lizenz steht danach im Konfigurationsdialog unter **Lizenz** (nur Admin).
+Die Lizenz liegt in der Datenbank und gilt weiter; ein erneuter Upload ist nicht nötig. Danach im Browser anmelden
+und einmal mit **Strg+Shift+R** neu laden (neues Tab-Symbol, neue Oberfläche).
+
+**Nach dem Update einmal neu indizieren:** die Git-Quelle (Syncope) über **Neu indizieren**. Erst dann kennt Codena die
+Datenbankherkunft aus den JPA-Abbildungen. Vorher in `ollama ps` prüfen, dass die GPU frei ist. Das Symbol der eigenen
+Confluence-Instanz erscheint nach dem nächsten Sync von selbst.
 
 Neu in diesem Stand, mit Folgen für den Betrieb:
 
-- **Lizenz bis 31.01.2027.** Ab 18.01. erscheint unten ein Hinweis auf das Enddatum, ab 01.02. eine rote Nachfrist
-  von 14 Tagen bei vollem Funktionsumfang. Ab 15.02.2027 ist Codena gesperrt: Anmeldung, Lizenz-Upload und Löschen
-  bleiben möglich, alles andere (Web, Chat, MCP, CI-Schnittstelle, Importe und Syncs) nicht. Daten werden nie
-  gelöscht; eine neue Lizenzdatei hebt die Sperre sofort auf.
-- **Systemuhr:** Codena sperrt auch, wenn die Uhr mehr als 24 h hinter einem schon erreichten Zeitpunkt liegt
-  (letzte Anmeldung, letzter Sync). `date -u` muss die richtige Zeit zeigen; sonst erst NTP/Zeitzone korrigieren.
-- **Topics als Klassifizierung:** Topics sind hierarchisch und dienen zugleich als Dokumenttyp. Im Chat lassen sie
-  sich als Filter und als Paket anheften; Abfragen lassen sich speichern.
-- **Webansicht:** springt zur zitierten Stelle, hat eine Suchleiste mit Trefferzahl und zeigt bestätigte
-  Verknüpfungen zwischen Dokumenten.
-- **Link-Manager** folgt der Auswahl im Panel und filtert auf deren Verknüpfungen.
-- **Chat-Filter „Nicht zugewiesen“** für Bearbeiter; „Neu indizieren“ fragt je Quelltyp nach, was neu gelesen wird.
+- **Chat überarbeitet:** Eingabeleiste mit einem „+“ für Dateien, Wissensquelle, Topics und gespeicherte Abfragen,
+  kompakte Quellenreihe mit Codevorschau, Arbeitsschritte als schmale Live-Zeile, Mitscrollen wie gewohnt aus anderen
+  Chats. Die Projektauswahl oben links hat eine Suche und zeigt Projekte mit ihrer Farbe.
+- **Rückmeldungen aus dem Pilot:** manuelle Links zeigen auf eine Stelle, Treffer sind lesbarer, Öffnen-Symbole an
+  Treffern, Chat-Filter „alle außer“.
+- **Datenbank und Batch:** DB2-Schema aus DDL, `db2look` und DCLGEN mit Spaltenzugriffen aus eingebettetem SQL und
+  JPA-Abbildung; Job-Scheduler-Exporte (Control-M, IBM Workload Scheduler, Automic, CA-7) mit Zeitplan und JCL-Bezug.
+  Beides erscheint im Chat als Beleg.
+- **Weitere Sprachen:** IBM HLASM-Assembler; BS2000 mit openUTM, KDCDEF, SDF-/ISP-Prozeduren und ASSEMBH.
+- **Git aus einer Kopie:** ein auf den Server kopiertes Repository (Mirror, Klon oder Bundle unter dem überwachten
+  Ordner) lässt sich als Git-Quelle anlegen, ohne Zugang zum Git-Server.
+- **Auswertung der Antworten** (Dashboard, Themen der Fragen, Lücken-Arbeitsliste, ohne Personenbezug): ist aus, bis
+  ein Admin sie im Konfigurationsdialog einschaltet. Nicht-Admins brauchen dafür das neue Recht „Auswertung“.
+- **Teams-Bot:** im Image enthalten, aber aus (`CODENA_TEAMS_BOT_ENABLED` leer). Asana und OpenProject als
+  Wissensquellen sind im Image enthalten, in diesem Pilot aber nicht freigeschaltet (`config/features.json`).
+- **Sicherheit:** Python 3.13, Node 24, behobene Schwachstellen mit verfügbarem Fix, eigenes Datenbank-Image.
 
-**Zurück** geht nur mit dem Datenbank-Backup, weil das alte Backend die neuen Migrationen nicht kennt und nicht
-startet:
+**Zurück** geht nur mit dem Datenbank-Backup, weil das alte Backend die neuen Migrationen nicht kennt. Dabei kommt auch
+das alte Datenbank-Image zurück:
 
 ```sh
 docker compose down
-sed -i 's/^CODENA_VERSION=.*/CODENA_VERSION=pilot-20261202/' .env
+git checkout c9c5317 -- docker-compose.yml docker-compose.gpu.yml   # Compose-Stand von pilot-20261205
+sed -i 's/^CODENA_VERSION=.*/CODENA_VERSION=pilot-20261205/' .env
 docker compose up -d db && sleep 5
 docker exec codena-db sh -c 'dropdb -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
-gunzip -c ~/codena-db-vor-pilot-20261205.sql.gz | docker exec -i codena-db sh -c 'psql -q -U "$POSTGRES_USER" "$POSTGRES_DB"'
+gunzip -c ~/codena-db-vor-pilot-20261217.sql.gz | docker exec -i codena-db sh -c 'psql -q -U "$POSTGRES_USER" "$POSTGRES_DB"'
 docker compose up -d --no-build
 ```
 

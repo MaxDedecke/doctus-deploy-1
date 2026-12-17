@@ -10,9 +10,10 @@ x-logging: &default-logging
 
 services:
   db:
-    # Pinned by digest, not just :latest, so an offline bundle built today still
-    # resolves to the exact same image months later (see docker-compose.offline.yml).
-    image: pgvector/pgvector:0.8.6-pg16-trixie@sha256:c8483555ce48101872f888c1df8a895ff689d6c7c7a5f7ac266475f9dfe89e0b
+    # Eigenes Image auf pgvector (Digest in db/Dockerfile) mit Debian-Sicherheitsupdates (O-408).
+    # Das Offline-Bundle liefert es als codena-db:<Version> aus (docker-compose.offline.yml).
+    build: ./db
+    image: codena-db:${CODENA_VERSION:-latest}
     container_name: codena-db
     restart: always
     logging: *default-logging
@@ -38,7 +39,7 @@ services:
     # Valkey, not Redis: Redis is dual-licensed (RSALv2/SSPLv1) since 7.4 and no
     # longer OSI open source. Valkey is the Linux Foundation's BSD-3-Clause fork,
     # wire-compatible — same REDIS_URL, same client, no code changes needed.
-    image: valkey/valkey:8-alpine@sha256:77643d152547b446fc15cbafaff22004545663fcd40c6b28038ad283837baa75
+    image: valkey/valkey:8-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f
     container_name: codena-redis
     restart: always
     logging: *default-logging
@@ -148,7 +149,7 @@ services:
     mem_limit: ${BACKEND_MEM_LIMIT:-3g}
     container_name: codena-backend
     # Modellserver auf demselben Host (Port auf 0.0.0.0) über host.docker.internal; `localhost`
-    # ist im Container der Container selbst (docs/PILOT_DEPLOYMENT.md).
+    # ist im Container der Container selbst (docs/DEPLOYMENT.md, Abschnitt 6.1).
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: always
@@ -216,7 +217,7 @@ services:
       LOG_FILE_PATH: /var/log/codena/backend-api/backend-api.log
       ALLOW_CLOUD_LLM: ${ALLOW_CLOUD_LLM:-}
       # SSO (E-12) — leer lässt Codena beim reinen Passwort-Login, siehe
-      # docs/deployment-customer.md Abschnitt "Identity Provider".
+      # docs/DEPLOYMENT.md Abschnitt 7.
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
@@ -225,6 +226,13 @@ services:
       OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-}
       OIDC_ADMIN_ROLES: ${OIDC_ADMIN_ROLES:-}
       OIDC_TEAM_MAPPING: ${OIDC_TEAM_MAPPING:-}
+      # Teams-Bot (O-049, E-24) — aus, solange CODENA_TEAMS_BOT_ENABLED leer ist;
+      # siehe docs/DEPLOYMENT.md Abschnitt 21.
+      CODENA_TEAMS_BOT_ENABLED: ${CODENA_TEAMS_BOT_ENABLED:-}
+      CODENA_TEAMS_APP_ID: ${CODENA_TEAMS_APP_ID:-}
+      CODENA_TEAMS_APP_PASSWORD: ${CODENA_TEAMS_APP_PASSWORD:-}
+      CODENA_TEAMS_TENANT_ID: ${CODENA_TEAMS_TENANT_ID:-}
+      CODENA_TEAMS_ALLOW_CODE: ${CODENA_TEAMS_ALLOW_CODE:-}
     volumes:
       - ./repos:/repos
       - ${WATCHED_FOLDER:-/tmp/codena-watched}:/watched:ro
@@ -256,7 +264,7 @@ services:
     image: codena-parser-worker:${CODENA_VERSION:-latest}
     container_name: codena-parser
     # Modellserver auf demselben Host (Port auf 0.0.0.0) über host.docker.internal; `localhost`
-    # ist im Container der Container selbst (docs/PILOT_DEPLOYMENT.md).
+    # ist im Container der Container selbst (docs/DEPLOYMENT.md, Abschnitt 6.1).
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: always
@@ -309,7 +317,6 @@ services:
       DOC_CONCURRENCY: ${DOC_CONCURRENCY:-0}
       UPLOAD_MAX_MB: ${UPLOAD_MAX_MB:-100}
       LLM_MODEL: ${LLM_MODEL:-disabled}
-      COMPLIANCE_LLM_TIMEOUT: ${COMPLIANCE_LLM_TIMEOUT:-180}
       LOG_FILE_PATH: /var/log/codena/parser-worker/parser-worker.log
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       CODENA_VERSION: ${CODENA_VERSION:-latest}
@@ -426,7 +433,7 @@ services:
     # `next start` has no file-logging option of its own — tee its stdout
     # (server-side render errors, request logs) into the shared mount above
     # instead of building a custom logger into the app.
-    command: ["sh", "-c", "npm run start 2>&1 | tee -a /var/log/codena/frontend/frontend.log"]
+    command: ["sh", "-c", "node_modules/.bin/next start 2>&1 | tee -a /var/log/codena/frontend/frontend.log"]
     healthcheck:
       test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000', r => process.exit(r.statusCode < 500 ? 0 : 1)).on('error', () => process.exit(1))"]
       interval: 30s
